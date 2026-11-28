@@ -22,6 +22,7 @@
 typedef int SOCKET;
 typedef unsigned long ULONG;
 const int SOCKET_ERROR = -1;
+const SOCKET INVALID_SOCKET = -1;
 inline void WSACleanup() {}
 inline int WSAGetLastError() { return errno; }
 inline int closesocket(int socket) { return close(socket); }

@@ -28,10 +28,12 @@ bool one_socket = true;
 static WSADATA wsa;
 #endif
 static struct sockaddr_in si_send;
-static SOCKET s_send;
+static SOCKET s_send = INVALID_SOCKET;
 int slen_send = sizeof(si_send);
 static struct sockaddr_in si_recv;
-static SOCKET s_recv;
+// Only a socket when receiving uses a separate address or port: closing it otherwise would close
+// whatever has that descriptor (on POSIX, fd 0: stdin) (#11).
+static SOCKET s_recv = INVALID_SOCKET;
 int slen_recv = sizeof(si_recv);
 
 uint32_t client_id;
@@ -474,8 +476,14 @@ void clean_up() {
 
 		// Close sockets, using the mutex for sending data
 		unique_lock<mutex> guard(m_send_data);
-		closesocket(s_recv);
-		closesocket(s_send);
+		if (s_recv != INVALID_SOCKET) {
+			closesocket(s_recv);
+			s_recv = INVALID_SOCKET;
+		}
+		if (s_send != INVALID_SOCKET) {
+			closesocket(s_send);
+			s_send = INVALID_SOCKET;
+		}
 		frame_numbers.clear();
 		guard.unlock();
 
