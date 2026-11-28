@@ -8,7 +8,7 @@ class ReceivedControl {
 public:
 	ReceivedControl(char* b, uint32_t _packet_len) {
 		data.resize(_packet_len);
-		std::memcpy(&data, b, _packet_len);
+		std::memcpy(data.data(), b, _packet_len);
 	}
 
 	~ReceivedControl() {}
