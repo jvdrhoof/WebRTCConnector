@@ -5,10 +5,10 @@ name: Go
 
 on:
   push:
-    branches: [ "master", "4-github-actions" ]
+    branches: [ "main" ]
     tags: ["*"]
   pull_request:
-    branches: [ "master" ]
+    branches: [ "main" ]
 
 jobs:
   build_matrix:
