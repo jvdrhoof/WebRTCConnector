@@ -497,7 +497,12 @@ void clean_up() {
 			buf = NULL;
 		}
 
-		// Erase all client receivers
+		// Wake any reader still waiting for a frame, then erase all client receivers. The receivers themselves
+		// are not deleted: a reader thread may still be inside one (#13).
+		for (auto& it : client_receivers) {
+			it.second->tile_buffer.stop();
+			it.second->audio_buffer.stop();
+		}
 		for (auto it = client_receivers.cbegin(); it != client_receivers.cend(); ) {
 			client_receivers.erase(it++);
 		}
@@ -620,9 +625,15 @@ int send_tile(void* data, uint32_t size, uint32_t tile_id, uint32_t quality) {
 	This function returns the size of the next frame corresponding to a given tile. The function should be called from
 	within the Unity reader every time a new frame is desired. The resulting return value should be used to allocate the
 	required memory and call the retrieve_tile function.
+	Returns 0 if no frame arrived within 100 ms (call again), or if the DLL is not initialized (#13).
 */
 int get_tile_size(uint32_t client_id, uint32_t tile_id) {
 	custom_log("get_tile_size: Determining tile size for client " + to_string(client_id) + " and tile " + to_string(tile_id), Debug, Log, Color::Yellow);
+
+	// Don't create a receiver (and wait on it) after clean_up()
+	if (!initialized) {
+		return 0;
+	}
 
 	// Get the receiver belonging to the connected peer
 	ClientReceiver* c = find_or_add_receiver(client_id);
@@ -759,9 +770,15 @@ int send_audio(void* data, uint32_t size) {
 	This function returns the size of the next audio frame corresponding. The function should be called from
 	within the Unity reader every time a new audio frame is desired. The resulting return value should be used to allocate the
 	required memory and call the retrieve_audio function.
+	Returns 0 if no frame arrived within 100 ms (call again), or if the DLL is not initialized (#13).
 */
 int get_audio_size(uint32_t client_id) {
 	custom_log("get_audio_size: Determining audio packet size for client " + to_string(client_id), Debug, Log, Color::Yellow);
+
+	// Don't create a receiver (and wait on it) after clean_up()
+	if (!initialized) {
+		return 0;
+	}
 	
 	// Get the receiver belonging to the connected peer
 	ClientReceiver* c = find_or_add_receiver(client_id);

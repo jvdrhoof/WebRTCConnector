@@ -1,6 +1,7 @@
 #pragma once
 
 #include "received_audio.hpp"
+#include <chrono>
 #include <condition_variable>
 #include <list>
 
@@ -11,6 +12,14 @@ public:
 		frame_number = 0;
 	}
 	~AudioBuffer() {
+		stop();
+	}
+
+	// Wake all waiters and make every later wait return false at once (#13).
+	void stop() {
+		std::unique_lock<std::mutex> guard(m);
+		stop_waiting = true;
+		guard.unlock();
 		cv.notify_all();
 	}
 
@@ -51,15 +60,14 @@ public:
 		return audio_queue;
 	}
 
-	bool wait_for_audio() {
+	// Wait at most timeout for a frame: false if there is none (yet), or if stopped (#13).
+	bool wait_for_audio(std::chrono::milliseconds timeout = std::chrono::milliseconds(100)) {
 		std::unique_lock<std::mutex> guard(m);
 
-		cv.wait(guard, [this] { return stop_waiting || audio_queue.size() > 0; });
+		bool ready = cv.wait_for(guard, timeout, [this] { return stop_waiting || audio_queue.size() > 0; });
+		bool stopped = stop_waiting;
 		guard.unlock();
-		if (stop_waiting) {
-			return false;
-		}
-		return true;
+		return ready && !stopped;
 	}
 
 private:

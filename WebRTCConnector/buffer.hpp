@@ -2,6 +2,7 @@
 
 #include "received_tile.hpp"
 #include "tile_queue.hpp"
+#include <chrono>
 #include <condition_variable>
 #include <list>
 
@@ -10,7 +11,13 @@ class Buffer {
 public:
 	Buffer() {}
 	~Buffer() {
-		stop_waiting = true; 
+		stop();
+	}
+
+	// Wake all waiters and make every later wait return false at once (#13).
+	void stop() {
+		std::unique_lock<std::mutex> guard(m);
+		stop_waiting = true;
 		for (auto& tq : tile_queues) {
 			tq.cv->notify_all();
 		}
@@ -84,20 +91,18 @@ public:
 		return q;
 	}
 
-	bool wait_for_tile(uint32_t tile_number) {
+	// Wait at most timeout for a frame of this tile: false if there is none (yet), or if stopped (#13).
+	bool wait_for_tile(uint32_t tile_number, std::chrono::milliseconds timeout = std::chrono::milliseconds(100)) {
 		std::unique_lock<std::mutex> guard(m);
 
 		if (tile_number >= tile_queues.size()) {
 			tile_queues.resize(tile_number + 1);
 		}
 
-		tile_queues[tile_number].cv->wait(guard, [this, tile_number] { return stop_waiting || tile_queues[tile_number].prio_queue.size() > 0; });
+		bool ready = tile_queues[tile_number].cv->wait_for(guard, timeout, [this, tile_number] { return stop_waiting || tile_queues[tile_number].prio_queue.size() > 0; });
+		bool stopped = stop_waiting;
 		guard.unlock();
-		if (stop_waiting) {
-			return false;
-		}
-		
-		return true;
+		return ready && !stopped;
 	}
 
 private:
