@@ -372,16 +372,17 @@ void listen_for_data() {
 		*/
 		switch (p_type.type) {
 			case(PacketType::PeerReadyPacket): {
-				// Peer is now ready to receive data
-				peer_ready = true;
+				// The peer is ready; it waits for our reply before it sends or receives anything. Only once the reply
+				// has gone out are we ready too. If it fails we keep listening, but the peer will not start (#19).
 				char t[BUFLEN] = { 0 };
 				t[0] = (char)0;
-				custom_log("listen_for_data: Connected to Go peer", Verbose, Log, Color::Orange);
 				if (sendto(s_send, t, BUFLEN, 0, (struct sockaddr*)&si_send, slen_send) == SOCKET_ERROR) {
-					custom_log("initialize: sendto: ERROR: " + std::to_string(WSAGetLastError()), Default, Log, Color::Red);
-					WSACleanup();
-					return;
+					custom_log("listen_for_data: ERROR: cannot reply to the Golang peer's ready packet, so it will not start: " +
+						std::to_string(WSAGetLastError()), Default, Error, Color::Red);
+					break;
 				}
+				peer_ready = true;
+				custom_log("listen_for_data: Connected to Go peer", Verbose, Log, Color::Orange);
 				break;
 			};
 			case(PacketType::TilePacket): {
@@ -594,6 +595,8 @@ void clean_up() {
 			closesocket(s_send);
 			s_send = INVALID_SOCKET;
 		}
+		// Balances the WSAStartup() of initialize() (Windows only) (#19)
+		WSACleanup();
 		frame_numbers.clear();
 		guard.unlock();
 
