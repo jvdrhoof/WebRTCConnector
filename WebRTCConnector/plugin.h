@@ -39,6 +39,7 @@ extern "C"
 	DLLExport int get_audio_size(uint32_t client_id);
 	DLLExport void retrieve_audio(void* buff, uint32_t size, uint32_t client_id);
 	DLLExport int send_control_packet(void* data, uint32_t size);
+	DLLExport int is_peer_ready();
 	DLLExport int get_tile_receive_stats(uint32_t client_id, uint32_t tile_id, struct receive_stats* out);
 	DLLExport int get_audio_receive_stats(uint32_t client_id, struct receive_stats* out);
 }

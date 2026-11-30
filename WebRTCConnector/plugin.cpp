@@ -613,7 +613,7 @@ int send_tile(void* data, uint32_t size, uint32_t tile_id, uint32_t quality) {
 	custom_log("send_tile: Trying to send out tile " + to_string(tile_id) + " at quality " + to_string(quality) + " with size " + to_string(size), Debug, Log, Color::Green);
 
 	if (!peer_ready) {
-		custom_log("send_tile: The Golang peer is not yet ready, so no data can be sent at the moment", Verbose, Log, Color::Red);
+		custom_log("send_tile: The Golang peer is not yet ready, so no data can be sent at the moment", Debug, Log, Color::Red);
 		return -1;
 	}
 
@@ -765,7 +765,7 @@ int send_audio(void* data, uint32_t size) {
 	custom_log("send_audio: Trying to send out audio packet with size " + to_string(size), Debug, Log, Color::Green);
 
 	if (!peer_ready) {
-		custom_log("send_audio: The Golang peer is not yet ready, so no data can be sent at the moment", Verbose, Log, Color::Red);
+		custom_log("send_audio: The Golang peer is not yet ready, so no data can be sent at the moment", Debug, Log, Color::Red);
 		return -1;
 	}
 
@@ -926,7 +926,7 @@ int send_control_packet(void* data, uint32_t size) {
 	}
 
 	if (!peer_ready) {
-		custom_log("send_control_packet: The Golang peer is not yet ready, so no data can be sent at the moment", Verbose, Log, Color::Red);
+		custom_log("send_control_packet: The Golang peer is not yet ready, so no data can be sent at the moment", Debug, Log, Color::Red);
 		return -1;
 	}
 
@@ -1010,4 +1010,12 @@ int get_audio_receive_stats(uint32_t client_id, struct receive_stats* out) {
 		return -1;
 	}
 	return fill_receive_stats(c->audio_counters, out);
+}
+
+/*
+	Whether the Golang peer has said it is ready (#15). Until then send_tile(), send_audio() and send_control_packet()
+	refuse data (return -1), and nothing can be received.
+*/
+int is_peer_ready() {
+	return (initialized && peer_ready) ? 1 : 0;
 }
