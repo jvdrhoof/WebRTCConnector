@@ -507,10 +507,10 @@ void listen_for_data() {
 				break;
 			};
 			default: {
-				custom_log("listen_for_data: ERROR: unknown packet type " + to_string(p_type.type), Default, Log, Color::Red);
-				custom_log("Data can no longer be retrieved through WebRTC, so no content consumption is possible", Default, Error, Color::Red);
-				guard.unlock();
-				exit(EXIT_FAILURE);
+				// Drop the packet and keep listening; this used to exit() the whole application (#17)
+				custom_log("listen_for_data: ERROR: packet of unknown type " + to_string(p_type.type) + " dropped",
+					Default, Error, Color::Red);
+				break;
 			};
 		}
 
