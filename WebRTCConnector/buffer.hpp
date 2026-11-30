@@ -23,7 +23,8 @@ public:
 		}
 	}
 
-	ReceivedTile next(uint32_t tile_number) {
+	// The newest frame of this tile; older ones still queued are thrown away, and their number added to *skipped (#14).
+	ReceivedTile next(uint32_t tile_number, uint64_t* skipped = nullptr) {
 		std::unique_lock<std::mutex> guard(m);
 
 		// Dynamic size
@@ -36,6 +37,9 @@ public:
 		while (!tile_queues[tile_number].prio_queue.empty()) {
 			next_tile = tile_queues[tile_number].prio_queue.top();
 			tile_queues[tile_number].prio_queue.pop();
+			if (skipped != nullptr) {
+				(*skipped)++;
+			}
 		}
 
 		tile_queues[tile_number].frame_number = next_tile.get_frame_number();

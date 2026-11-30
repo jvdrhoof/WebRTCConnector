@@ -23,7 +23,8 @@ public:
 		cv.notify_all();
 	}
 
-	ReceivedAudio next() {
+	// The oldest frame; if more than 100 are queued, the oldest are thrown away, and their number added to *skipped (#14).
+	ReceivedAudio next(uint64_t* skipped = nullptr) {
 		std::unique_lock<std::mutex> guard(m);
 		
 		ReceivedAudio next_audio_frame = audio_queue.top();
@@ -31,6 +32,9 @@ public:
 		while (audio_queue.size() > 100) {
 			next_audio_frame = audio_queue.top();
 			audio_queue.pop();
+			if (skipped != nullptr) {
+				(*skipped)++;
+			}
 		}
 		frame_number = next_audio_frame.get_frame_number();
 		guard.unlock();

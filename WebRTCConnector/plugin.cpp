@@ -179,6 +179,16 @@ ClientReceiver* find_or_add_receiver(uint32_t client_id, bool is_audio = false) 
 }
 
 /*
+	The receiver for a client, or nullptr if no data of that client has arrived yet. Unlike find_or_add_receiver(),
+	never creates one.
+*/
+ClientReceiver* find_receiver(uint32_t client_id) {
+	unique_lock<mutex> guard(m_receivers);
+	auto it = client_receivers.find(client_id);
+	return it == client_receivers.end() ? nullptr : it->second;
+}
+
+/*
 	This function is responsible for initializing the DLL. It should be called once per session from within Unity,
 	specifiying the required IP addresses and ports, the number of tiles that will be transmitted, and the client ID.
 */
@@ -371,12 +381,20 @@ void listen_for_data() {
 				// Get the receiver belonging to the connected peer
 				ClientReceiver* c = find_or_add_receiver(p_header.client_id);
 
+				// Count the packet; ignore it if its frame was already discarded or superseded (#14)
+				unique_lock<mutex> counters_guard(c->m_counters);
+				StreamCounters& sc = c->tile_counters[p_header.tile_id];
+				if (!sc.packet(p_header.frame_number, size)) {
+					break;
+				}
+
 				// Retrieve tile iterator, creating a new instance if needed
 				auto tile = c->recv_tiles.find(make_pair(p_header.frame_number, p_header.tile_id));
 				if (tile == c->recv_tiles.end()) {
 					auto e = c->recv_tiles.emplace(make_pair(p_header.frame_number, p_header.tile_id),
 						ReceivedTile(p_header.file_length, p_header.frame_number, p_header.tile_id, p_header.quality));
 					tile = e.first;
+					sc.frames_pending++;
 					custom_log("listen_for_data: New tile frame arrived: " + p_header.string_representation(), Debug, Log, Color::Yellow);
 				}
 				else if (tile->second.get_quality() != p_header.quality) {
@@ -384,6 +402,7 @@ void listen_for_data() {
 					custom_log("listen_for_data: Previous packets belonging to quality " + std::to_string(tile->second.get_quality()) + " will be erased", Debug, Log, Color::Yellow);
 					custom_log("listen_for_data: Changing quality for tile " + to_string(p_header.tile_id) + " from " + to_string(tile->second.get_quality()) + " to " + to_string(p_header.quality), Verbose, Log, Color::Yellow);
 					c->recv_tiles.erase(tile);
+					sc.frames_incomplete++;
 					auto e = c->recv_tiles.emplace(make_pair(p_header.frame_number, p_header.tile_id),
 						ReceivedTile(p_header.file_length, p_header.frame_number, p_header.tile_id, p_header.quality));
 					tile = e.first;
@@ -399,8 +418,26 @@ void listen_for_data() {
 				// Check if all data corresponding to the frame has arrived
 				if (tile->second.is_complete()) {
 					custom_log("listen_for_data: Completed the reception of tile frame: " + p_header.string_representation(), Debug, Log, Color::Yellow);
-					c->tile_buffer.insert_tile(tile->second, p_header.tile_id);
+					sc.frames_complete++;
+					sc.frames_pending--;
+					if (!c->tile_buffer.insert_tile(tile->second, p_header.tile_id)) {
+						sc.frames_late++;
+					}
 					c->recv_tiles.erase(make_pair(p_header.frame_number, p_header.tile_id));
+
+					// Older frames of this tile that are still incomplete will not be used any more: discard them,
+					// and ignore their packets from now on (#14)
+					for (auto it = c->recv_tiles.begin(); it != c->recv_tiles.end() && it->first.first < p_header.frame_number; ) {
+						if (it->first.second == p_header.tile_id) {
+							it = c->recv_tiles.erase(it);
+							sc.frames_incomplete++;
+							sc.frames_pending--;
+						}
+						else {
+							++it;
+						}
+					}
+					sc.discard_below = p_header.frame_number + 1;
 					custom_log("listen_for_data: The new tile buffer size equals: " +
 						to_string(c->tile_buffer.get_buffer_size(p_header.tile_id)), Debug, Log, Color::Yellow);
 				}
@@ -413,12 +450,20 @@ void listen_for_data() {
 				// Get the receiver belonging to the connected peer
 				ClientReceiver* c = find_or_add_receiver(p_header.client_id);
 
+				// Count the packet; ignore it if its frame was already discarded or superseded (#14)
+				unique_lock<mutex> counters_guard(c->m_counters);
+				StreamCounters& sc = c->audio_counters;
+				if (!sc.packet(p_header.frame_number, size)) {
+					break;
+				}
+
 				// Retrieve audio iterator, creating a new instance if needed
 				auto audio_frame = c->recv_audio.find(p_header.frame_number);
 				if (audio_frame == c->recv_audio.end()) {
 					auto e = c->recv_audio.emplace(p_header.frame_number,
 						ReceivedAudio(p_header.file_length, p_header.frame_number));
 					audio_frame = e.first;
+					sc.frames_pending++;
 					if (p_header.frame_number % 100 == 0) {
 						custom_log("listen_for_data: New audio packet arrived: " + std::to_string(p_header.file_offset) + " " +
 							std::to_string(p_header.packet_length) + std::to_string(p_header.file_length),
@@ -435,8 +480,20 @@ void listen_for_data() {
 				// Check if all data corresponding to the frame has arrived
 				if (audio_frame->second.is_complete()) {
 					custom_log("listen_for_data: Completed the reception of audio packet: " + p_header.string_representation(), Debug, Log, Color::Yellow);
-					c->audio_buffer.insert_audio_frame(audio_frame->second);
+					sc.frames_complete++;
+					sc.frames_pending--;
+					if (!c->audio_buffer.insert_audio_frame(audio_frame->second)) {
+						sc.frames_late++;
+					}
 					c->recv_audio.erase(p_header.frame_number);
+
+					// Older audio frames that are still incomplete will not be used any more: discard them (#14)
+					for (auto it = c->recv_audio.begin(); it != c->recv_audio.end() && it->first < p_header.frame_number; ) {
+						it = c->recv_audio.erase(it);
+						sc.frames_incomplete++;
+						sc.frames_pending--;
+					}
+					sc.discard_below = p_header.frame_number + 1;
 					custom_log("listen_for_data: The new audio buffer size equals: " +
 						to_string(c->audio_buffer.get_buffer_size()), Debug, Log, Color::Yellow);
 				}
@@ -658,7 +715,12 @@ int get_tile_size(uint32_t client_id, uint32_t tile_id) {
 	}*/
 
 	// Retrieve the next frame and forward it to the data parser
-	ReceivedTile t = c->tile_buffer.next(tile_id);
+	uint64_t skipped = 0;
+	ReceivedTile t = c->tile_buffer.next(tile_id, &skipped);
+	if (skipped > 0) {
+		unique_lock<mutex> counters_guard(c->m_counters);
+		c->tile_counters[tile_id].frames_skipped += skipped;
+	}
 	c->data_parser.set_current_tile(t, tile_id);
 
 	// Retrieve the tile size
@@ -805,7 +867,12 @@ int get_audio_size(uint32_t client_id) {
 	}*/
 	//timeEndPeriod(1);
 	// Retrieve the next frame and forward it to the data parser
-	ReceivedAudio t = c->audio_buffer.next();
+	uint64_t skipped = 0;
+	ReceivedAudio t = c->audio_buffer.next(&skipped);
+	if (skipped > 0) {
+		unique_lock<mutex> counters_guard(c->m_counters);
+		c->audio_counters.frames_skipped += skipped;
+	}
 	c->data_parser.set_current_audio(t);
 
 	// Retrieve the tile size
@@ -892,4 +959,55 @@ int send_control_packet(void* data, uint32_t size) {
 
 	// Return the amount of bytes sent
 	return size_sent;
+}
+
+/*
+	Receive counters (#14). Copies the counters of one stream into *out, at most out->struct_size bytes, so a caller
+	built for a shorter struct_size still works. Returns 0, or -1 if not initialized, out is invalid, or nothing of
+	that stream has arrived yet.
+*/
+static int fill_receive_stats(const StreamCounters& sc, struct receive_stats* out) {
+	struct receive_stats r;
+	memset(&r, 0, sizeof(r));
+	r.struct_size = out->struct_size;
+	r.packets = sc.packets;
+	r.bytes = sc.bytes;
+	r.frames_complete = sc.frames_complete;
+	r.frames_incomplete = sc.frames_incomplete;
+	r.frames_missing = sc.frames_missing();
+	r.frames_skipped = sc.frames_skipped;
+	r.frames_late = sc.frames_late;
+	memcpy(out, &r, out->struct_size < sizeof(r) ? out->struct_size : sizeof(r));
+	return 0;
+}
+
+int get_tile_receive_stats(uint32_t client_id, uint32_t tile_id, struct receive_stats* out) {
+	if (!initialized || out == nullptr || out->struct_size < sizeof(out->struct_size)) {
+		return -1;
+	}
+	ClientReceiver* c = find_receiver(client_id);
+	if (c == nullptr) {
+		return -1;
+	}
+	unique_lock<mutex> counters_guard(c->m_counters);
+	auto it = c->tile_counters.find(tile_id);
+	if (it == c->tile_counters.end()) {
+		return -1;
+	}
+	return fill_receive_stats(it->second, out);
+}
+
+int get_audio_receive_stats(uint32_t client_id, struct receive_stats* out) {
+	if (!initialized || out == nullptr || out->struct_size < sizeof(out->struct_size)) {
+		return -1;
+	}
+	ClientReceiver* c = find_receiver(client_id);
+	if (c == nullptr) {
+		return -1;
+	}
+	unique_lock<mutex> counters_guard(c->m_counters);
+	if (!c->audio_counters.any_frame) {
+		return -1;
+	}
+	return fill_receive_stats(c->audio_counters, out);
 }

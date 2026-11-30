@@ -2,10 +2,12 @@
 
 #include "buffer.hpp"
 #include "data_parser.hpp"
+#include "stream_counters.hpp"
 
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <string>
 
 class ClientReceiver {
@@ -20,6 +22,11 @@ public:
 	DataParser data_parser;
 	Buffer tile_buffer;
 	AudioBuffer audio_buffer;
+
+	// What happened to the frames of each received stream (#14), guarded by m_counters
+	std::mutex m_counters;
+	std::map<uint32_t, StreamCounters> tile_counters;
+	StreamCounters audio_counters;
 
 private:
 	uint32_t client_number;
