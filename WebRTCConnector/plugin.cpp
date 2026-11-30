@@ -21,6 +21,9 @@
 // Maximum length of buffer
 #define BUFLEN 1300
 
+// Largest frame a packet header may announce; anything larger is taken as a corrupt header (#18)
+#define MAX_FRAME_LENGTH (64 * 1024 * 1024)
+
 using namespace std;
 
 bool one_socket = true;
@@ -350,6 +353,13 @@ void listen_for_data() {
 		}
 		custom_log("listen_for_data: recvfrom: Received " + std::to_string(size) + " bytes, processing now...", Debug, Log, Color::Yellow);
 
+		// A datagram too short to hold even its type is dropped (#18)
+		if (size < PacketType::size()) {
+			custom_log("listen_for_data: dropped a datagram of " + to_string(size) + " bytes", Verbose, Log, Color::Red);
+			guard.unlock();
+			continue;
+		}
+
 		// Extract the packet type
 		struct PacketType p_type(&buf, size);
 
@@ -375,6 +385,12 @@ void listen_for_data() {
 				break;
 			};
 			case(PacketType::TilePacket): {
+				// The packet must hold its header (#18)
+				if (size < PacketHeader::size()) {
+					custom_log("listen_for_data: dropped a tile packet too short for its header", Verbose, Log, Color::Red);
+					break;
+				}
+
 				// Extract the packet header
 				struct PacketHeader p_header(&buf, size);
 
@@ -384,6 +400,16 @@ void listen_for_data() {
 				// Count the packet; ignore it if its frame was already discarded or superseded (#14)
 				unique_lock<mutex> counters_guard(c->m_counters);
 				StreamCounters& sc = c->tile_counters[p_header.tile_id];
+
+				// A header that doesn't match the packet, or announces an impossible frame, is rejected before it
+				// can influence the frame numbers (#18)
+				if (p_header.packet_length > size || p_header.file_length > MAX_FRAME_LENGTH) {
+					sc.packets++;
+					sc.bytes += size;
+					sc.packets_rejected++;
+					custom_log("listen_for_data: rejected a tile packet with an invalid header: " + p_header.string_representation(), Verbose, Log, Color::Red);
+					break;
+				}
 				if (!sc.packet(p_header.frame_number, size)) {
 					break;
 				}
@@ -409,10 +435,12 @@ void listen_for_data() {
 				}
 
 				// Insert the new data
-				bool inserted = tile->second.insert(buf, p_header.file_offset, p_header.packet_length, size);
-				if (!inserted) {
-					custom_log("listen_for_data: Failed to insert the received tile frame in the buffer: " + p_header.string_representation(), Default,
-						Log, Color::Red);
+				// A packet that doesn't fit its frame, or a duplicate, is rejected (#18)
+				if (p_header.file_length != tile->second.get_tile_length() ||
+					!tile->second.insert(buf, p_header.file_offset, p_header.packet_length, size)) {
+					sc.packets_rejected++;
+					custom_log("listen_for_data: rejected a tile packet that doesn't fit its frame or is a duplicate: " + p_header.string_representation(), Verbose, Log, Color::Red);
+					break;
 				}
 
 				// Check if all data corresponding to the frame has arrived
@@ -444,6 +472,12 @@ void listen_for_data() {
 				break;
 			};
 			case(PacketType::AudioPacket): {
+				// The packet must hold its header (#18)
+				if (size < AudioPacketHeader::size()) {
+					custom_log("listen_for_data: dropped an audio packet too short for its header", Verbose, Log, Color::Red);
+					break;
+				}
+
 				// Extract the packet header
 				struct AudioPacketHeader p_header(&buf, size);
 
@@ -453,6 +487,16 @@ void listen_for_data() {
 				// Count the packet; ignore it if its frame was already discarded or superseded (#14)
 				unique_lock<mutex> counters_guard(c->m_counters);
 				StreamCounters& sc = c->audio_counters;
+
+				// A header that doesn't match the packet, or announces an impossible frame, is rejected before it
+				// can influence the frame numbers (#18)
+				if (p_header.packet_length > size || p_header.file_length > MAX_FRAME_LENGTH) {
+					sc.packets++;
+					sc.bytes += size;
+					sc.packets_rejected++;
+					custom_log("listen_for_data: rejected an audio packet with an invalid header: " + p_header.string_representation(), Verbose, Log, Color::Red);
+					break;
+				}
 				if (!sc.packet(p_header.frame_number, size)) {
 					break;
 				}
@@ -472,10 +516,12 @@ void listen_for_data() {
 				}
 
 				// Insert the new data
-				bool inserted = audio_frame->second.insert(buf, p_header.file_offset, p_header.packet_length, size);
-				if (!inserted) {
-					custom_log("listen_for_data: Failed to insert the received audio packet in the buffer: " + p_header.string_representation(), Default,
-						Log, Color::Red);
+				// A packet that doesn't fit its frame, or a duplicate, is rejected (#18)
+				if (p_header.file_length != audio_frame->second.get_frame_length() ||
+					!audio_frame->second.insert(buf, p_header.file_offset, p_header.packet_length, size)) {
+					sc.packets_rejected++;
+					custom_log("listen_for_data: rejected an audio packet that doesn't fit its frame or is a duplicate: " + p_header.string_representation(), Verbose, Log, Color::Red);
+					break;
 				}
 				// Check if all data corresponding to the frame has arrived
 				if (audio_frame->second.is_complete()) {
@@ -977,6 +1023,7 @@ static int fill_receive_stats(const StreamCounters& sc, struct receive_stats* ou
 	r.frames_missing = sc.frames_missing();
 	r.frames_skipped = sc.frames_skipped;
 	r.frames_late = sc.frames_late;
+	r.packets_rejected = sc.packets_rejected;
 	memcpy(out, &r, out->struct_size < sizeof(r) ? out->struct_size : sizeof(r));
 	return 0;
 }

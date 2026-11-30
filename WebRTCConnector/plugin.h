@@ -25,6 +25,7 @@ extern "C"
 		uint64_t frames_missing;      // no packet arrived (gaps in the frame numbers)
 		uint64_t frames_skipped;      // complete, but replaced by a newer one before the reader asked
 		uint64_t frames_late;         // complete, but older than a frame the reader already took
+		uint64_t packets_rejected;    // malformed, not fitting their frame, or duplicates; not used (also counted in packets)
 	};
 
 	DLLExport void set_logging(char* log_directory, int log_level);

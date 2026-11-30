@@ -15,6 +15,7 @@ struct StreamCounters {
 	uint64_t frames_incomplete = 0;
 	uint64_t frames_skipped = 0;
 	uint64_t frames_late = 0;
+	uint64_t packets_rejected = 0;
 
 	// Frames of which at least one packet arrived but which are neither complete nor discarded yet
 	uint64_t frames_pending = 0;
