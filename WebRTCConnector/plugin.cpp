@@ -44,9 +44,10 @@ int slen_recv = sizeof(si_recv);
 uint32_t client_id;
 
 static thread worker;
-static bool keep_working = true;
-static bool initialized = false;
-static bool peer_ready = false;
+// Used from several threads (Unity's, the listener), so atomic (#21)
+static atomic<bool> keep_working(true);
+static atomic<bool> initialized(false);
+static atomic<bool> peer_ready(false);
 
 mutex m_receivers;
 mutex m_recv_data;
@@ -435,9 +436,8 @@ void listen_for_data() {
 			case(PacketType::PeerReadyPacket): {
 				// The peer is ready; it waits for our reply before it sends or receives anything. Only once the reply
 				// has gone out are we ready too. If it fails we keep listening, but the peer will not start (#19).
-				char t[BUFLEN] = { 0 };
-				t[0] = (char)0;
-				if (sendto(s_send, t, BUFLEN, 0, (struct sockaddr*)&si_send, slen_send) == SOCKET_ERROR) {
+				uint32_t reply = PacketType::PeerReadyPacket;
+				if (sendto(s_send, (const char*)&reply, sizeof(reply), 0, (struct sockaddr*)&si_send, slen_send) == SOCKET_ERROR) {
 					custom_log("listen_for_data: ERROR: cannot reply to the Golang peer's ready packet, so it will not start: " +
 						std::to_string(WSAGetLastError()), Default, Error, Color::Red);
 					break;
@@ -706,8 +706,11 @@ int send_packet(char* data, uint32_t size, uint32_t _packet_type) {
 	memcpy(buf_msg, &packet_type, sizeof(packet_type));
 	memcpy(&buf_msg[sizeof(packet_type)], data, size);
 
-	// Send the message to the Golang peer
-	if ((size_sent = sendto(s_send, buf_msg, BUFLEN, 0, (struct sockaddr*)&si_send, slen_send)) == SOCKET_ERROR) {
+	// Send the message to the Golang peer. Tile and audio packets are sent at their real size, since the peer uses the
+	// lengths in their headers (#21). Control packets are padded with zeros to BUFLEN: the peer forwards everything
+	// after the packet type to the SFU, whatever the datagram length (jvdrhoof/WebRTCSFU#17), and the zeros end the text.
+	uint32_t send_size = (packet_type == PacketType::ControlPacket) ? BUFLEN : (uint32_t)(sizeof(packet_type) + size);
+	if ((size_sent = sendto(s_send, buf_msg, send_size, 0, (struct sockaddr*)&si_send, slen_send)) == SOCKET_ERROR) {
 		custom_log("send_packet: sendto: ERROR: Failed to send data to the Golang peer because of the following issue: " + std::to_string(WSAGetLastError()), Default, Error, Color::Red);
 		return -1;
 	}
@@ -723,6 +726,13 @@ int send_tile(void* data, uint32_t size, uint32_t tile_id, uint32_t quality) {
 	custom_log("send_tile: Trying to send out tile " + to_string(tile_id) + " at quality " + to_string(quality) + " with size " + to_string(size), Debug, Log, Color::Green);
 
 	if (!check_initialized("send_tile") || !check_peer_ready("send_tile")) {
+		return -1;
+	}
+
+	// frame_numbers has one entry per tile, as given to initialize() (#21)
+	if (tile_id >= frame_numbers.size()) {
+		custom_log("send_tile: ERROR: tile " + to_string(tile_id) + " does not exist, initialize() was given " +
+			to_string(frame_numbers.size()) + " tiles", Default, Error, Color::Red);
 		return -1;
 	}
 
