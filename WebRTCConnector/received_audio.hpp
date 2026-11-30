@@ -88,5 +88,5 @@ private:
 };
 
 bool operator<(const ReceivedAudio& f1, const ReceivedAudio& f2) {
-	return f1.get_frame_number() > f2.get_frame_number() || (f1.get_frame_number() == f2.get_frame_number());
+	return f1.get_frame_number() > f2.get_frame_number();
 }
