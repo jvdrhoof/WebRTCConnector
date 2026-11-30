@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <iostream>
 #include <queue>
+#include <set>
+#include <vector>
 #include <stdio.h>
 #include <string>
 #include <cstring>
@@ -23,9 +25,17 @@ public:
 
 	~ReceivedTile() {}
 
+	// Copy one packet's data into the frame. Returns false, and changes nothing, if the packet doesn't fit in
+	// the frame or its offset was already received (a duplicate) (#18).
 	bool insert(char* b, uint32_t frameoffset, uint32_t len, size_t tt) {
 		if (len == 0) {
 			return true;
+		}
+		if (len > tile_length || frameoffset > tile_length - len) {
+			return false;
+		}
+		if (!received_offsets.insert(frameoffset).second) {
+			return false;
 		}
 		std::memcpy(&data[frameoffset], b, len);
 		current_size += len;
@@ -86,6 +96,7 @@ private:
 	uint32_t quality = 0;
 	uint32_t current_size = 0;
 	std::vector<char> data;
+	std::set<uint32_t> received_offsets;	// offsets of the packets received so far (#18)
 	uint8_t temp = 0;
 };
 

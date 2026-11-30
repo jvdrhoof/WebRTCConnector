@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <iostream>
 #include <queue>
+#include <set>
+#include <vector>
 #include <stdio.h>
 #include <string>
 #include <cstring>
@@ -21,9 +23,17 @@ public:
 
 	~ReceivedAudio() {}
 
+	// Copy one packet's data into the frame. Returns false, and changes nothing, if the packet doesn't fit in
+	// the frame or its offset was already received (a duplicate) (#18).
 	bool insert(char* b, uint32_t frameoffset, uint32_t len, size_t tt) {
 		if (len == 0) {
 			return true;
+		}
+		if (len > frame_length || frameoffset > frame_length - len) {
+			return false;
+		}
+		if (!received_offsets.insert(frameoffset).second) {
+			return false;
 		}
 		std::memcpy(&data[frameoffset], b, len);
 		current_size += len;
@@ -73,9 +83,10 @@ private:
 	uint32_t frame_number = 0;
 	uint32_t current_size = 0;
 	std::vector<char> data;
+	std::set<uint32_t> received_offsets;	// offsets of the packets received so far (#18)
 	uint8_t temp = 0;
 };
 
 bool operator<(const ReceivedAudio& f1, const ReceivedAudio& f2) {
-	return f1.get_frame_number() > f2.get_frame_number() || (f1.get_frame_number() == f2.get_frame_number());
+	return f1.get_frame_number() > f2.get_frame_number();
 }
