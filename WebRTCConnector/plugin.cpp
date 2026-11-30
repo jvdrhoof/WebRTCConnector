@@ -62,7 +62,10 @@ static string log_file = "";
 static int debug_level = 0;
 mutex m_logging;
 
-string api_version = "1.0";
+// API version of this connector, "major.minor" (#16). A caller is compatible if it has the same major
+// version and a minor version that is not higher: minor versions only add functions.
+const int connector_api_major = 1;
+const int connector_api_minor = 1;
 
 enum CONNECTION_SETUP_CODE : int {
 	ConnectionSuccess = 0,
@@ -182,8 +185,12 @@ ClientReceiver* find_or_add_receiver(uint32_t client_id, bool is_audio = false) 
 int initialize(char* ip_send, uint32_t port_send, char* ip_recv, uint32_t port_recv, uint32_t n_tiles,
 	uint32_t _client_id, char* api_version) {
 
-	if (string(api_version) != api_version) {
-		custom_log("intialize: ERROR: An incorrect API version of the WebRTCConnector is used!", Default, Log, Color::Red);
+	int caller_major = -1, caller_minor = -1;
+	if (api_version == NULL || sscanf(api_version, "%d.%d", &caller_major, &caller_minor) != 2 ||
+		caller_major != connector_api_major || caller_minor > connector_api_minor) {
+		custom_log("initialize: ERROR: caller uses API version " + string(api_version ? api_version : "(null)") +
+			", this WebRTCConnector has API version " + to_string(connector_api_major) + "." + to_string(connector_api_minor),
+			Default, Error, Color::Red);
 		return WrongAPIVersion;
 	}
 
